@@ -1,23 +1,23 @@
-import  {NextResponse } from "next/server";
-import { prisma } from "../../lib/prisma";
+// Legacy endpoint - redirects to new /api/jobs endpoint
+import { NextRequest, NextResponse } from "next/server";
+import * as jobService from "@/services/job.service";
 
-export const GET = async () => {
+export const GET = async (req: NextRequest) => {
   try {
-    const jobs = await prisma.job.findMany({
-      orderBy: { postedAt: "desc" },
-      include: {
-        user: {
-          select: {
-            name: true,
-          },
-        },
-      },
-    });
+    const { searchParams } = new URL(req.url);
+    const filters = {
+      page: Number(searchParams.get("page")) || 1,
+      limit: Number(searchParams.get("limit")) || 12,
+    };
+
+    const result = await jobService.searchJobs(filters);
+    
+    // Return in old format for backward compatibility
     return NextResponse.json({
-      jobs,
+      jobs: result.data,
     });
   } catch (error) {
-    console.log(error);
+    console.error("Error fetching jobs:", error);
     return NextResponse.json(
       {
         message: "Internal Server Error",

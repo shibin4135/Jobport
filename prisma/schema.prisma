@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -13,6 +10,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// NextAuth required models
 model Account {
   id                String   @id @default(uuid())
   userId            String
@@ -26,8 +24,9 @@ model Account {
   scope             String?
   id_token          String?  @db.Text
   session_state     String?
-  user User @relation(fields: [userId],references: [id])
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([provider, providerAccountId])
+  @@index([userId])
 }
 
 model Session {
@@ -35,7 +34,8 @@ model Session {
   sessionToken String   @unique
   userId       String
   expires      DateTime
-  user User @relation(fields: [userId],references: [id])
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
 }
 
 model VerificationToken {
@@ -45,37 +45,288 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
-model User{
-  id String @id @default(uuid())
-  name String?
-  email String? @unique
+// User model with roles
+model User {
+  id            String        @id @default(uuid())
+  name          String?
+  email         String?       @unique
   emailVerified DateTime?
-  image String?
-  accounts Account[]
-  sessions Session[]
-  jobs Job[]
-  applications Application[]
+  image         String?
+  password      String?       // For credentials auth
+  role          UserRole      @default(JOB_SEEKER)
+  bio           String?       @db.Text
+  phone         String?
+  location      String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  
+  // Relations
+  accounts      Account[]
+  sessions      Session[]
+  jobs          Job[]         // Jobs posted (if recruiter)
+  applications  Application[]
+  savedJobs     SavedJob[]
+  sentMessages  Message[]      @relation("MessageSender")
+  receivedMessages Message[]   @relation("MessageReceiver")
+  notifications Notification[]
+  resume        Resume?
+  skills        UserSkill[]
+  company       Company?       // If recruiter/admin
+  activityLogs  ActivityLog[]
+  
+  @@index([email])
+  @@index([role])
 }
 
-model Job{
-  id String @id @default(uuid())
-  title String
-  company String
-  location String
-  description String 
-  userid String
-  salary Int?
-  user User @relation(fields: [userid],references: [id])
-  postedAt DateTime @default(now())
-  applications Application[]
+enum UserRole {
+  JOB_SEEKER
+  RECRUITER
+  ADMIN
 }
 
-model Application{
-  id String @id @default(uuid())
-  jobId String
-  userId String
-  status String @default("PENDING")
-  job Job @relation(fields: [jobId],references: [id])
-  user User @relation(fields: [userId],references: [id])
-  @@unique([jobId,userId])
+// Company model
+model Company {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  description String?  @db.Text
+  website     String?
+  logo        String?
+  industry    String?
+  size        String?  // e.g., "1-10", "11-50", "51-200", "201-500", "500+"
+  location    String?
+  foundedYear Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobs        Job[]
+  
+  @@index([slug])
+  @@index([userId])
+}
+
+// Enhanced Job model
+model Job {
+  id              String        @id @default(uuid())
+  title           String
+  slug            String        @unique
+  description     String        @db.Text
+  requirements    String?       @db.Text
+  benefits        String?       @db.Text
+  location        String
+  remote          Boolean       @default(false)
+  jobType         JobType       @default(FULL_TIME)
+  experienceLevel ExperienceLevel @default(ENTRY)
+  category        String
+  salaryMin       Int?
+  salaryMax       Int?
+  salaryCurrency  String        @default("USD")
+  status          JobStatus     @default(ACTIVE)
+  featured        Boolean       @default(false)
+  views           Int           @default(0)
+  applicationsCount Int         @default(0)
+  postedAt        DateTime      @default(now())
+  expiresAt       DateTime?
+  updatedAt       DateTime      @updatedAt
+  
+  // Relations
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyId       String?
+  company         Company?      @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  applications    Application[]
+  savedBy         SavedJob[]
+  
+  @@index([userId])
+  @@index([companyId])
+  @@index([status])
+  @@index([category])
+  @@index([jobType])
+  @@index([experienceLevel])
+  @@index([postedAt])
+  @@index([slug])
+  @@index([title, description])
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  FREELANCE
+}
+
+enum ExperienceLevel {
+  ENTRY
+  MID
+  SENIOR
+  EXECUTIVE
+}
+
+enum JobStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  CLOSED
+  EXPIRED
+}
+
+// Application model with resume
+model Application {
+  id          String            @id @default(uuid())
+  status      ApplicationStatus @default(PENDING)
+  coverLetter String?           @db.Text
+  resumeUrl   String?
+  appliedAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  
+  // Relations
+  jobId       String
+  job         Job               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([jobId, userId])
+  @@index([userId])
+  @@index([jobId])
+  @@index([status])
+  @@index([appliedAt])
+}
+
+enum ApplicationStatus {
+  PENDING
+  REVIEWING
+  SHORTLISTED
+  INTERVIEWING
+  OFFERED
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+// Saved Jobs / Bookmarks
+model SavedJob {
+  id        String   @id @default(uuid())
+  savedAt   DateTime @default(now())
+  
+  // Relations
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId     String
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, jobId])
+  @@index([userId])
+  @@index([jobId])
+}
+
+// Messaging system
+model Message {
+  id        String   @id @default(uuid())
+  content   String   @db.Text
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  // Relations
+  senderId  String
+  sender    User     @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiverId String
+  receiver  User     @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  jobId     String?  // Optional: link message to a job application
+  applicationId String? // Optional: link to specific application
+  
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([jobId])
+  @@index([createdAt])
+}
+
+// Notifications
+model Notification {
+  id        String           @id @default(uuid())
+  type      NotificationType
+  title     String
+  message   String           @db.Text
+  read      Boolean          @default(false)
+  link      String?
+  createdAt DateTime         @default(now())
+  
+  // Relations
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+  @@index([read])
+  @@index([createdAt])
+}
+
+enum NotificationType {
+  APPLICATION_RECEIVED
+  APPLICATION_STATUS_CHANGED
+  NEW_MESSAGE
+  JOB_POSTED
+  JOB_EXPIRED
+  PROFILE_VIEWED
+  SYSTEM
+}
+
+// Resume model
+model Resume {
+  id          String   @id @default(uuid())
+  fileName    String
+  fileUrl     String
+  fileSize    Int
+  mimeType    String
+  parsedData  Json?    // Extracted skills, experience, education from parsing
+  uploadedAt  DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  // Relations
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@index([userId])
+}
+
+// User Skills
+model UserSkill {
+  id        String   @id @default(uuid())
+  name      String
+  level     SkillLevel @default(BEGINNER)
+  createdAt DateTime @default(now())
+  
+  // Relations
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+enum SkillLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+}
+
+// Activity Log for analytics
+model ActivityLog {
+  id        String      @id @default(uuid())
+  action    String      // e.g., "JOB_VIEWED", "JOB_APPLIED", "PROFILE_UPDATED"
+  metadata  Json?
+  createdAt DateTime    @default(now())
+  
+  // Relations
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  jobId     String?
+  
+  @@index([userId])
+  @@index([jobId])
+  @@index([action])
+  @@index([createdAt])
 }
